@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>數獨大師 - 專業版 (數字同步高亮)</title>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --panel: rgba(30, 41, 59, 0.9);
+            --border-thick: 3px solid #6366f1;
+            --border-thin: 1px solid #334155;
+            --accent: #6366f1;
+            --highlight: rgba(99, 102, 241, 0.3); /* 相同數字的高亮顏色 */
+            --text-fixed: #ffffff;
+            --text-input: #38bdf8;
+            --error: #f87171;
+        }
+
+        body {
+            margin: 0; min-height: 100vh;
+            background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+            display: flex; justify-content: center; align-items: center;
+            color: white; font-family: 'Inter', sans-serif;
+        }
+
+        .glass-panel {
+            background: var(--panel); backdrop-filter: blur(20px);
+            padding: 30px; border-radius: 24px;
+            box-shadow: 0 25px 50px rgba(0, 0, 0, 0.5);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        .header { display: flex; justify-content: space-between; margin-bottom: 20px; font-weight: bold; }
+
+        .sudoku-grid {
+            display: grid;
+            grid-template-columns: repeat(9, 50px);
+            grid-template-rows: repeat(9, 50px);
+            border: var(--border-thick);
+            background-color: #1e293b;
+        }
+
+        .cell {
+            width: 50px; height: 50px;
+            display: flex; justify-content: center; align-items: center;
+            font-size: 1.4rem; cursor: pointer;
+            border: var(--border-thin);
+            box-sizing: border-box;
+            transition: all 0.2s;
+        }
+
+        /* 九宮格加粗邊界 */
+        .cell:nth-child(3n) { border-right: var(--border-thick); }
+        .cell:nth-child(9n) { border-right: var(--border-thin); }
+        .cell:nth-child(n+19):nth-child(-n+27),
+        .cell:nth-child(n+46):nth-child(-n+54) { border-bottom: var(--border-thick); }
+
+        /* 狀態樣式 */
+        .cell.fixed { font-weight: 800; color: var(--text-fixed); }
+        .cell.user-val { color: var(--text-input); }
+        .cell.error { background: rgba(239, 68, 68, 0.2); color: var(--error); }
+        
+        /* 點選效果 */
+        .cell.selected { background: var(--accent) !important; color: white; }
+        .cell.same-number { background: var(--highlight); } /* 相同數字背景 */
+
+        .numpad { display: flex; gap: 8px; margin-top: 25px; justify-content: center; }
+        .num-btn {
+            width: 45px; height: 45px; border-radius: 10px; border: 1px solid #475569;
+            background: #334155; color: white; cursor: pointer; font-size: 1.1rem;
+        }
+        .num-btn:hover { background: var(--accent); }
+
+        .difficulty-btns { display: flex; gap: 10px; margin-top: 20px; }
+        .diff-btn {
+            flex: 1; padding: 10px; border-radius: 8px; border: none;
+            background: rgba(255,255,255,0.1); color: white; cursor: pointer;
+        }
+        .diff-btn.active { background: var(--accent); }
+    </style>
+</head>
+<body>
+
+<div class="glass-panel">
+    <div class="header">
+        <div id="level-tag">難度：中等</div>
+        <div id="timer">00:00</div>
+    </div>
+
+    <div id="board" class="sudoku-grid"></div>
+
+    <div class="numpad">
+        <button class="num-btn" onclick="inputNum(1)">1</button>
+        <button class="num-btn" onclick="inputNum(2)">2</button>
+        <button class="num-btn" onclick="inputNum(3)">3</button>
+        <button class="num-btn" onclick="inputNum(4)">4</button>
+        <button class="num-btn" onclick="inputNum(5)">5</button>
+        <button class="num-btn" onclick="inputNum(6)">6</button>
+        <button class="num-btn" onclick="inputNum(7)">7</button>
+        <button class="num-btn" onclick="inputNum(8)">8</button>
+        <button class="num-btn" onclick="inputNum(9)">9</button>
+        <button class="num-btn" style="width: 70px" onclick="inputNum(0)">清除</button>
+    </div>
+
+    <div class="difficulty-btns">
+        <button class="diff-btn" onclick="newGame(30, '簡單')">簡單</button>
+        <button class="diff-btn active" onclick="newGame(45, '中等')">中等</button>
+        <button class="diff-btn" onclick="newGame(60, '困難')">困難</button>
+    </div>
+</div>
+
+<script>
+    let solution = [];
+    let currentBoard = [];
+    let initialBoard = [];
+    let selectedIdx = null;
+    let seconds = 0;
+    let timerId;
+
+    function createBoard() {
+        const boardEl = document.getElementById('board');
+        boardEl.innerHTML = '';
+        for (let i = 0; i < 81; i++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            cell.onclick = () => selectCell(i);
+            boardEl.appendChild(cell);
+        }
+    }
+
+    function selectCell(i) {
+        selectedIdx = i;
+        const num = currentBoard[i];
+        render(); // 重新渲染以更新選中狀態
+        
+        // 核心邏輯：如果選中的格子有數字，則高亮全盤相同的數字
+        if (num !== 0) {
+            document.querySelectorAll('.cell').forEach((cell, idx) => {
+                if (currentBoard[idx] === num && idx !== selectedIdx) {
+                    cell.classList.add('same-number');
+                }
+            });
+        }
+        // 標記當前選中的格子
+        document.querySelectorAll('.cell')[i].classList.add('selected');
+    }
+
+    function generateGame(holes) {
+        // 使用一組有效模板
+        const base = [
+            5,3,4,6,7,8,9,1,2,
+            6,7,2,1,9,5,3,4,8,
+            1,9,8,3,4,2,5,6,7,
+            8,5,9,7,6,1,4,2,3,
+            4,2,6,8,5,3,7,9,1,
+            7,1,3,9,2,4,8,5,6,
+            9,6,1,5,3,7,2,8,4,
+            2,8,7,4,1,9,6,3,5,
+            3,4,5,2,8,6,1,7,9
+        ];
+        solution = [...base];
+        currentBoard = [...base];
+        let count = 0;
+        while(count < holes) {
+            let r = Math.floor(Math.random() * 81);
+            if(currentBoard[r] !== 0) {
+                currentBoard[r] = 0;
+                count++;
+            }
+        }
+        initialBoard = [...currentBoard];
+    }
+
+    function render() {
+        const cells = document.querySelectorAll('.cell');
+        cells.forEach((cell, i) => {
+            cell.innerText = currentBoard[i] === 0 ? '' : currentBoard[i];
+            cell.className = 'cell'; // 重設 class
+            
+            // 處理九宮格加粗 (CSS 雖然有，但 JS 重新渲染時需保持結構)
+            if (initialBoard[i] !== 0) cell.classList.add('fixed');
+            else if (currentBoard[i] !== 0) {
+                cell.classList.add('user-val');
+                if (currentBoard[i] !== solution[i]) cell.classList.add('error');
+            }
+        });
+    }
+
+    function inputNum(n) {
+        if (selectedIdx === null || initialBoard[selectedIdx] !== 0) return;
+        currentBoard[selectedIdx] = n;
+        selectCell(selectedIdx); // 輸入後自動重新觸發高亮檢查
+    }
+
+    function newGame(holes, label) {
+        document.getElementById('level-tag').innerText = "難度：" + label;
+        document.querySelectorAll('.diff-btn').forEach(btn => btn.classList.toggle('active', btn.innerText === label));
+        selectedIdx = null;
+        generateGame(holes);
+        render();
+        startTimer();
+    }
+
+    function startTimer() {
+        clearInterval(timerId);
+        seconds = 0;
+        timerId = setInterval(() => {
+            seconds++;
+            const m = Math.floor(seconds/60).toString().padStart(2,'0');
+            const s = (seconds%60).toString().padStart(2,'0');
+            document.getElementById('timer').innerText = `${m}:${s}`;
+        }, 1000);
+    }
+
+    createBoard();
+    newGame(45, '中等');
+</script>
+</body>
+</html>
